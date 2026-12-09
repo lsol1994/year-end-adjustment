@@ -183,7 +183,7 @@
   </div>
 
 <script type="module">
-const APP_BUILD = '26_12_09_01';
+const APP_BUILD = '26_12_09_02';
 
 /* =====================================================================
    설정 — 여기만 고치면 됩니다
@@ -749,7 +749,7 @@ function smeMatch(recs, roster){
   for (const a of roster) { const n = normName(a.name), k = `${n}|${a.birth}`; rb.has(k) ? rb.get(k).push(a) : rb.set(k, [a]); names.has(n) ? names.get(n).push(a) : names.set(n, [a]); }
   const acct = {}, rows = [];
   for (const [k, rs] of by) {
-    const pick = [...rs].sort((a, b) => (b.end || '').localeCompare(a.end || ''))[0];
+    const pick = [...rs].sort((a, b) => (b.end || '').localeCompare(a.end || '') || (/^여/.test(b.raw || '') ? 1 : 0) - (/^여/.test(a.raw || '') ? 1 : 0))[0];
     const as = rb.get(k) || [];
     const snap = {src: pick.src, branch: pick.branch, raw: pick.raw, start: pick.start, end: pick.end, kind: pick.kind, note: pick.note, moved: pick.moved || null, dup: rs.length > 1 ? rs.map(x => x.src).join(', ') : ''};
     for (const a of as) acct[a.key] = snap;
@@ -758,6 +758,10 @@ function smeMatch(recs, roster){
   rows.sort((a, b) => (a.accts.length ? 1 : 0) - (b.accts.length ? 1 : 0) || a.name.localeCompare(b.name, 'ko'));
   return {acct, rows, matched: rows.filter(r => r.accts.length).length, none: rows.filter(r => !r.accts.length).length, multi: rows.filter(r => r.accts.length > 1).length};
 }
+// [26_12_09_02] 저장할 기록 모양 / 파일 이름 → 작년 법인 / 법인별 인원
+const smeRecOut = ({name, birth, src, branch, raw, start, end, kind, note, moved}) => ({name, birth, src, branch, raw, start, end, kind, note, moved: moved || null});
+const smeSrcOf = n => String(n).replace(/\.[^.]+$/, '').split(/[_\s]+/).filter(Boolean).pop() || String(n);
+function smeSrcCounts(recs){ const c = new Map(); for (const r of recs) c.set(r.src, (c.get(r.src) || 0) + 1); return [...c.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ko')); }
 // 계정에 붙은 sme 를 맞춘 결과로 바꿈 (바뀐 것만)
 function smeChanges(acct, roster){
   const out = [];
@@ -2509,15 +2513,21 @@ async function readSmeFiles(files){
   for (const f of files) {
     try {
       const wb = XLSX.read(await f.arrayBuffer(), {type:'array'});
-      const src = f.name.replace(/\.[^.]+$/, '').split(/[_\s]+/).filter(Boolean).pop() || f.name;
+      const src = smeSrcOf(f.name);
       const rs = parseSmeBook(wb, src);
       if (rs.length) { all.push(...rs); names.push(f.name); } else skipped.push(f.name);
     } catch (e) { console.error(e); skipped.push(f.name); }
   }
   if (skipped.length) toast(`감면 칸을 못 찾은 파일: ${skipped.join(', ')}`);
   if (!all.length) return;
-  const recs = mergeSme(all);
-  AD.smePv = {files: names, recs, m: smeMatch(recs, AD.roster)};
+  // [26_12_09_02] 기존 등록 내역은 그대로 두고 더함. 같은 법인·이름·생년월일이면 새 파일 값으로 바뀜
+  const fresh = mergeSme(all), base = (AD.sme && AD.sme.recs) || [];
+  const key = r => `${r.src}|${r.name}|${r.birth}`, oldBy = new Map(base.map(r => [key(r), r])), freshKeys = new Set(fresh.map(key));
+  const st = {added: 0, changed: 0, same: 0, kept: base.filter(r => !freshKeys.has(key(r))).length};
+  for (const r of fresh) { const o = oldBy.get(key(r)); if (!o) st.added++; else if (JSON.stringify(smeRecOut(o)) !== JSON.stringify(smeRecOut(r))) st.changed++; else st.same++; }
+  const recs = [...base.filter(r => !freshKeys.has(key(r))), ...fresh];
+  AD.smePv = {files: names, allFiles: [...new Set([...((AD.sme && AD.sme.files) || []), ...names])], recs, fresh: fresh.length, st,
+    freshPeople: new Set(fresh.map(r => `${r.name}|${r.birth}`)), m: smeMatch(recs, AD.roster)};
   renderRosterTab();
 }
 function smeRowsHtml(rows){
@@ -2538,22 +2548,25 @@ function smeBoxHtml(box){
   const pill = (cls, t) => `<span class="px-2.5 py-1 rounded-lg ${cls}">${t}</span>`;
   const counts = m => { const c = {}; for (const r of m.rows) if (r.accts.length) { const st = smeStatus(r); c[st] = (c[st] || 0) + 1; } return Object.entries(SME_LABEL).filter(([k]) => c[k]).map(([k, v]) => `${v} ${c[k]}`).join(' · '); };
   const drop = `<div id="sme-drop" class="rounded-2xl border-2 border-dashed border-slate-200 hover:border-blue-400 bg-slate-50/70 p-5 text-center transition cursor-pointer">
-      <p class="text-sm font-bold text-slate-800">${cur ? '새 엑셀로 바꾸기: ' : ''}작년 대상자 명단 엑셀(여러 개 가능)을 끌어다 놓거나 눌러서 선택</p><p class="text-xs text-slate-400 mt-0.5">.xlsx · .xls — 파일 이름 끝(예: _씨앤에이플러스)을 작년 법인 이름으로 써요</p></div>
+      <p class="text-sm font-bold text-slate-800">${cur ? '엑셀 추가하기: ' : ''}작년 대상자 명단 엑셀(여러 개 가능)을 끌어다 놓거나 눌러서 선택</p><p class="text-xs text-slate-400 mt-0.5">.xlsx · .xls — 파일 이름 끝(예: _씨앤에이플러스)을 작년 법인 이름으로 써요${cur ? ' · 기존 내역은 그대로 두고 더해요' : ''}</p></div>
     <input type="file" id="sme-xls" accept=".xlsx,.xls" multiple hidden>`;
   let body;
   if (pv) {
-    const m = pv.m, show = AD.smeAll ? m.rows : m.rows.filter(r => !r.accts.length || r.accts.length > 1);
+    const m = pv.m, mine = m.rows.filter(r => pv.freshPeople.has(`${r.name}|${r.birth}`)), show = AD.smeAll ? mine : mine.filter(r => !r.accts.length || r.accts.length > 1);
     body = `<div class="pt-1 space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-2">
         <p class="text-sm font-extrabold text-slate-900 break-all">미리보기: ${pv.files.map(esc).join(', ')}</p>
-        <div class="flex items-center gap-2 text-xs font-bold flex-wrap">${pill('bg-slate-100 text-slate-600', `작년 ${m.rows.length}명`)}${pill('bg-emerald-50 text-emerald-700', `지금 명단과 맞춤 ${m.matched}명`)}${pill(m.none ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-500', `못 찾음 ${m.none}명`)}${m.multi ? pill('bg-orange-50 text-orange-700', `여러 계정 ${m.multi}명`) : ''}</div>
+        <div class="flex items-center gap-2 text-xs font-bold flex-wrap">${pill('bg-blue-50 text-blue-700', `이번 파일 ${pv.fresh}명`)}${pill('bg-slate-100 text-slate-600', `새로 추가 ${pv.st.added} · 바뀜 ${pv.st.changed} · 그대로 ${pv.st.same}`)}${cur ? pill('bg-slate-100 text-slate-600', `기존 유지 ${pv.st.kept}명`) : ''}</div>
       </div>
-      <p class="text-xs text-slate-500">맞춘 사람 판정(${Y}년 기준): ${counts(m) || '없음'}</p>
+      <p class="text-xs text-slate-500">등록하면 합계(사람 기준) <b>${m.rows.length}명</b> · 지금 명단과 맞춤 ${m.matched}명 · 못 찾음 ${m.none}명${m.multi ? ` · 여러 계정 ${m.multi}명` : ''}</p>
+      <p class="text-xs text-slate-500">법인별: ${smeSrcCounts(pv.recs).map(([k, n]) => `${esc(k)} ${n}명`).join(' · ')}</p>
+      <p class="text-xs text-slate-500">맞춘 사람 판정(${Y}년 기준, 전체): ${counts(m) || '없음'}</p>
+      <p class="text-xs text-slate-500">기존 등록 내역은 지워지지 않아요. 같은 법인 파일을 다시 올리면 그 법인의 같은 사람만 새 값으로 바뀌어요.</p>
       <p class="text-xs text-slate-500">못 찾은 사람은 작년에 있다가 퇴사했거나 이름·생년월일이 지금 명단과 달라요. 생년월일이 다르면 명단을 고친 뒤 [명단과 다시 맞추기]를 누르면 돼요.</p>
-      <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer"><input type="checkbox" id="sme-all" ${AD.smeAll ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300">맞춘 사람도 보기</label>
+      <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer"><input type="checkbox" id="sme-all" ${AD.smeAll ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300">이번 파일의 맞춘 사람도 보기 (기본은 이번 파일 중 못 찾은 사람)</label>
       ${smeRowsHtml(show)}
       <div class="flex items-center gap-2 flex-wrap">
-        <button type="button" id="sme-save" class="bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition">${m.rows.length}명 감면 내역 등록 (${m.matched}명에게 적용)</button>
+        <button type="button" id="sme-save" class="bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition">이번 파일 ${pv.fresh}명 ${cur ? '기존 내역에 추가' : '등록'} (합계 ${m.rows.length}명)</button>
         <button type="button" id="sme-cancel" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-4 py-2.5 rounded-xl transition">취소</button>
       </div></div>`;
   } else if (cur) {
@@ -2561,21 +2574,22 @@ function smeBoxHtml(box){
     body = `<div class="space-y-3">
       <div class="rounded-xl bg-emerald-50 border border-emerald-200/70 px-4 py-3 text-xs text-emerald-900 space-y-1">
         <p class="font-bold">등록됨: ${esc((cur.files || []).join(', '))} · 작년 ${m.rows.length}명 · 지금 명단과 맞춤 ${m.matched}명 · 못 찾음 ${m.none}명</p>
-        <p>${counts(m) || '맞춘 사람 없음'}${cur.at ? ` · ${esc(fmtTime(cur.at))}${cur.by ? ' ' + esc(cur.by) : ''} 등록` : ''}</p>
+        <p>${counts(m) || '맞춘 사람 없음'}${cur.at ? ` · ${esc(fmtTime(cur.at))}${cur.by ? ' ' + esc(cur.by) : ''} 마지막 등록` : ''}</p>
       </div>
+      <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="font-bold text-slate-600 mr-1">등록된 작년 법인:</span>${smeSrcCounts(cur.recs || []).map(([k, n]) => `<span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold">${esc(k)} ${n}명<button type="button" data-sme-src="${esc(k)}" title="${esc(k)} 내역만 지우기" class="ml-1 px-1 rounded text-rose-500 hover:bg-rose-50">✕</button></span>`).join('')}</div>
       ${stale ? `<p class="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">명단이 바뀌어서 ${stale}명의 감면 기록이 아직 반영 안 됐어요. [명단과 다시 맞추기]를 눌러 주세요.</p>` : ''}
       <div class="flex flex-wrap gap-2">
         <button type="button" id="sme-resync" class="${BTN.sm}"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>명단과 다시 맞추기</span></button>
         <button type="button" id="sme-xlsx" class="${BTN.sm}"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>맞춘 결과 엑셀</span></button>
         <button type="button" id="sme-view" class="${BTN.sm}">${AD.smeAll ? '목록 접기' : `못 찾은 ${m.none}명 보기`}</button>
-        <button type="button" id="sme-del" class="text-xs font-bold px-3 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 transition">등록 지우기</button>
+        <button type="button" id="sme-del" class="text-xs font-bold px-3 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 transition">전체 등록 지우기</button>
       </div>
       ${AD.smeAll ? smeRowsHtml(m.rows.filter(r => !r.accts.length)) : ''}
       ${drop}</div>`;
   } else body = drop;
   return `<div class="${box}">
     <h3 class="text-base font-extrabold text-slate-900">작년 중소기업 취업자 감면 내역</h3>
-    <p class="text-xs text-slate-500 mt-1">작년 연말정산 대상자 명단 엑셀의 <strong>「중소기업 청년 소득세 감면」(해당여부·시작일·종료일)·구분·법인이동</strong> 칸을 읽어서 <strong>이름+생년월일</strong>로 지금 명단과 맞춰요. 법인을 옮겼어도 이어 붙여요.</p>
+    <p class="text-xs text-slate-500 mt-1">작년 연말정산 대상자 명단 엑셀의 <strong>「중소기업 청년 소득세 감면」(해당여부·시작일·종료일)·구분·법인이동</strong> 칸을 읽어서 <strong>이름+생년월일</strong>로 지금 명단과 맞춰요. 법인을 옮겼어도 이어 붙여요. 씨앤에이·씨앤에이비즈·시스·씨앤에이플러스·에스엘씨앤에이 파일을 나눠 올려도 계속 쌓여요.</p>
     <p class="text-xs text-slate-500 mt-1 mb-3">감면이 끝났거나 작년에 해당 없던 사람이 문답표에서 새로 신청하면 제출 현황에 「중기감면 종료·재신청」으로 표시돼요. 주민번호·계좌번호는 저장하지 않아요(생년월일 6자리만).</p>
     ${body}</div>`;
 }
@@ -2599,14 +2613,13 @@ function bindSme(){
   if ($('#sme-cancel')) $('#sme-cancel').onclick = () => { AD.smePv = null; AD.smeAll = false; renderRosterTab(); };
   if ($('#sme-save')) $('#sme-save').onclick = async () => {
     const pv = AD.smePv, m = pv.m;
-    if (!confirm(`작년 감면 내역 ${m.rows.length}명을 등록하고 지금 명단 ${m.matched}명에게 적용할까요?${AD.sme ? '\n먼저 등록한 내역은 이걸로 바뀌어요.' : ''}`)) return;
+    if (!confirm(`이번 파일 ${pv.fresh}명을 ${AD.sme ? '기존 내역에 추가' : '등록'}할까요?\n합계 ${m.rows.length}명 · 지금 명단 ${m.matched}명에게 적용${AD.sme ? '\n기존 내역은 지워지지 않아요 (같은 법인의 같은 사람만 새 값으로 바뀜).' : ''}`)) return;
     const btn = $('#sme-save'); btn.disabled = true; btn.textContent = '저장 중…';
-    const recs = pv.recs.map(({name, birth, src, branch, raw, start, end, kind, note, moved}) => ({name, birth, src, branch, raw, start, end, kind, note, moved: moved || null}));
-    const doc = {year: CONFIG.year, files: pv.files, recs, at: Date.now(), by: AD.me};
+    const doc = {year: CONFIG.year, files: pv.allFiles, recs: pv.recs.map(smeRecOut), at: Date.now(), by: AD.me};
     try {
       await api.saveSme(doc); AD.sme = doc;
       const n = await smeSync();
-      AD.smePv = null; AD.smeAll = false; toast(`작년 감면 내역을 등록했어요 (${m.matched}명 맞춤, ${n}명 계정 반영)`); renderAdmin();
+      AD.smePv = null; AD.smeAll = false; toast(`작년 감면 내역을 저장했어요 (합계 ${m.rows.length}명, ${m.matched}명 맞춤, ${n}명 계정 반영)`); renderAdmin();
     } catch (e) { console.error(e); toast('저장 실패: ' + (e.code || e.message)); btn.disabled = false; btn.textContent = '다시 저장'; }
   };
   if ($('#sme-resync')) $('#sme-resync').onclick = async () => {
@@ -2615,8 +2628,17 @@ function bindSme(){
   };
   if ($('#sme-xlsx')) $('#sme-xlsx').onclick = () => exportSme(smeMatch(AD.sme.recs || [], AD.roster));
   if ($('#sme-view')) $('#sme-view').onclick = () => { AD.smeAll = !AD.smeAll; renderRosterTab(); };
+  $('#tab').querySelectorAll('[data-sme-src]').forEach(b => b.onclick = async () => {
+    const src = b.dataset.smeSrc, rest = (AD.sme.recs || []).filter(r => r.src !== src), n = (AD.sme.recs || []).length - rest.length;
+    if (!confirm(`작년 「${src}」 감면 내역 ${n}명만 지울까요?\n다른 법인 내역은 그대로예요.`)) return;
+    try {
+      if (!rest.length) { const ch = AD.roster.filter(a => a.sme).map(a => [a.key, null]); if (ch.length) await api.setSme(ch); await api.saveSme(null); AD.sme = null; AD.roster = await api.getRoster(); }
+      else { const doc = {...AD.sme, recs: rest, files: (AD.sme.files || []).filter(f => smeSrcOf(f) !== src), at: Date.now(), by: AD.me}; await api.saveSme(doc); AD.sme = doc; await smeSync(); }
+      toast(`「${src}」 내역 ${n}명을 지웠어요.`); renderAdmin();
+    } catch (e) { console.error(e); toast('지우기 실패: ' + (e.code || e.message)); }
+  });
   if ($('#sme-del')) $('#sme-del').onclick = async () => {
-    if (!confirm('등록한 작년 감면 내역을 지울까요?\n근로자 계정에 붙은 감면 기록도 같이 지워져요. (엑셀 원본은 그대로)')) return;
+    if (!confirm('등록한 작년 감면 내역을 모든 법인 전부 지울까요?\n근로자 계정에 붙은 감면 기록도 같이 지워져요. (엑셀 원본은 그대로)\n한 법인만 지우려면 법인 이름 옆 ✕를 눌러 주세요.')) return;
     try {
       const ch = AD.roster.filter(a => a.sme).map(a => [a.key, null]);
       if (ch.length) await api.setSme(ch);
