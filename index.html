@@ -183,7 +183,7 @@
   </div>
 
 <script type="module">
-const APP_BUILD = '26_12_21_04';
+const APP_BUILD = '26_12_21_05';
 
 /* =====================================================================
    설정 — 여기만 고치면 됩니다
@@ -678,6 +678,7 @@ function corpDeptMap(rows){
    [26_12_21_01] 중소기업 취업자 소득세 감면 — 대상자 명단 · 감면 신청 체크
    · 대상자 = 현 법인 입사일 때 만 나이가 청년(15~34세)·60세 이상인 근로자 + 감면 신청 체크한 사람 + 문답표 10-1) 「예」
    · [26_12_21_02] 나이는 최초 입사일이 아니라 현 법인 입사일(joinDate)로 봄
+   · [26_12_21_05] 「감면 종료」 체크: smeApp.closed = true → 날짜와 상관없이 감면 종료로 봄(「감면 신청」과 둘 중 하나만). 늘 명단에 보임
    · [26_12_21_04] 올해 감면분이 있는 사람만 보임: 입사일부터 청년 5년·60세 이상 3년이 되는 달 말일(potEnd)이 귀속연도 1/1 전이면 숨김(「감면 기간이 지난 사람도 보기」로 다시 봄)
    · [26_12_21_03] 최초 입사일 칸은 화면에서 뺌(감면을 신청한 법인의 입사일 = 감면 시작일로 적음). 병역 이행: ye_accounts/{계정}.mil = {on, from, to}
      — 조세특례제한법 시행령 제27조제1항제1호: 청년 = 근로계약 체결일 현재 15~34세, 병역(현역병·상근예비역·의무경찰·의무소방원·사회복무요원·현역 장교·준사관·부사관)을
@@ -719,7 +720,7 @@ const smeGroupOf = a => a == null ? '' : a >= 15 && a <= 34 ? 'youth' : a >= 60 
 // 귀속연도 기준 상태
 function smeState(a){
   if (!a) return '';
-  if (a.end && a.end < `${Y}-01-01`) return 'ended';
+  if (a.closed || (a.end && a.end < `${Y}-01-01`)) return 'ended';
   if (!a.on) return '';
   return !a.start || !a.end ? 'check' : a.end < `${Y}-12-31` ? 'part' : 'active';
 }
@@ -1643,8 +1644,8 @@ function smeEmpNote(v){
   const kind = SME_KIND[a.kind] ? `${esc(SME_KIND[a.kind].short)} · ` : '';
   const box = (cls, html) => `<div class="mt-2 text-xs font-semibold rounded-xl px-3 py-2 ${cls}">${html}</div>`;
   if (st === 'ended') return v === true
-    ? box('bg-rose-50 text-rose-700 border border-rose-200/70', `회사 기록에는 감면 기간이 <b>${esc(smeYmd(a.end))}</b>에 끝난 걸로 되어 있어요. 감면 기간은 회사를 옮겨도 처음 감면을 시작한 날부터 계산해서, 기간이 끝나면 다시 신청할 수 없어요. 기록이 틀렸다면 담당자에게 알려 주세요.`)
-    : box('bg-slate-50 text-slate-600 border border-slate-200', `회사 기록: 감면 기간 종료 (${kind}${esc(smeYmd(a.end))}까지)`);
+    ? box('bg-rose-50 text-rose-700 border border-rose-200/70', `회사 기록에는 감면 기간이 ${a.end ? `<b>${esc(smeYmd(a.end))}</b>에 ` : ''}끝난 걸로 되어 있어요. 감면 기간은 회사를 옮겨도 처음 감면을 시작한 날부터 계산해서, 기간이 끝나면 다시 신청할 수 없어요. 기록이 틀렸다면 담당자에게 알려 주세요.`)
+    : box('bg-slate-50 text-slate-600 border border-slate-200', `회사 기록: 감면 기간 종료${a.end ? ` (${kind}${esc(smeYmd(a.end))}까지)` : ''}`);
   if (st === 'check') return box('bg-blue-50 text-blue-800 border border-blue-200/70', `회사 기록: 감면 신청이 등록되어 있어요 (${kind}기간 확인 중).${v === true ? ' 이미 신청했으면 「아니오」로 답해 주세요.' : ''}`);
   return box(v === true ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-blue-50 text-blue-800 border border-blue-200/70',
     `회사 기록: 감면 기간 중이에요 (${kind}<b>${esc(smeYmd(a.end))}까지</b>).${v === true ? ' 이미 감면받고 있으면 새로 신청하지 않아도 되니 「아니오」로 답해 주세요. 헷갈리면 담당자에게 물어보세요.' : ''}`);
@@ -2580,14 +2581,14 @@ async function hrFinish(files, name){
 }
 function smeRows(ps){
   const sub = new Map(ps.map(p => [p.key, p.sub]));
-  return AD.roster.map(r => { const a = r.smeApp || null, sv = sub.get(r.key)?.survey; const i = smeInfo(r), on = !!(a && a.on); return {r, a, i, st: smeState(a), flag: smeFlag(a, sv), exp: !on && (a && a.end ? a.end < `${Y}-01-01` : i.expired)}; })
+  return AD.roster.map(r => { const a = r.smeApp || null, sv = sub.get(r.key)?.survey; const i = smeInfo(r), on = !!(a && a.on); return {r, a, i, st: smeState(a), flag: smeFlag(a, sv), exp: !on && !(a && a.closed) && (a && a.end ? a.end < `${Y}-01-01` : i.expired)}; })
     .sort((x, y) => empOrder(x.r, y.r));
 }
 const smeAgeOk = x => x.i.grp === 'youth' || x.i.grp === 'senior' || (AD.smil && x.i.grp === 'mil') || x.i.milOn || !!x.st;
 // 감면 신청 체크·문답표 「예」·직접 추가한 사람은 늘 보임. 나머지는 나이 구간에 들고, 올해 감면분이 있을 때만(기간 지난 사람은 따로 켜야 보임)
-const smeListed = x => !!(x.a && x.a.on) || !!x.flag || AD.sadd.has(x.r.key) || (smeAgeOk(x) && (!x.exp || AD.sold));
+const smeListed = x => !!(x.a && (x.a.on || x.a.closed)) || !!x.flag || AD.sadd.has(x.r.key) || (smeAgeOk(x) && (!x.exp || AD.sold));
 function smeRowHtml(x){
-  const {r, a, i, st, flag, exp} = x, on = !!(a && a.on), k = esc(r.key);
+  const {r, a, i, st, flag, exp} = x, on = !!(a && a.on), closed = st === 'ended', k = esc(r.key);
   const grp = i.milOk ? chip(`청년 · 병역 ${i.milTxt} 빼면 만 ${i.ageAdj}세`) : i.grp === 'mil' && i.milOn ? chip(i.milDays ? `병역 ${i.milTxt} 빼도 만 ${i.ageAdj}세` : '병역기간을 넣어 주세요', 'miss') : i.grp === 'youth' ? chip('청년') : i.grp === 'senior' ? chip('60세 이상', 'ok') : i.grp === 'mil' ? chip('35~40세 · 군 복무 확인', 'miss') : chip('나이 구간 밖', 'corp');
   const age = i.base ? `입사 때 만 ${i.ageJ}세` : (i.ageY != null ? `${Y}년 말 만 ${i.ageY}세` : '');
   const rrn = i.rrn ? `<b class="font-mono font-bold text-slate-900">${esc(smeRrnFmt(i.rrn, AD.smask))}</b>` : `<span class="text-slate-400">${esc(r.birth)}-******* (자료를 불러오면 보여요)</span>`;
@@ -2595,7 +2596,10 @@ function smeRowHtml(x){
   const lbl = (t, html) => `<label class="block"><span class="block text-[11px] font-bold text-slate-500 mb-1">${t}</span>${html}</label>`;
   const IN = 'text-xs sm:text-sm bg-white border border-slate-200 rounded-xl px-3 py-2.5';
   return `<div data-sme-row="${k}" class="p-4 flex flex-col md:flex-row md:items-center gap-3 ${on ? 'bg-blue-50/60' : ''}">
-    <label class="flex items-center gap-2 shrink-0 cursor-pointer select-none"><input type="checkbox" data-sme-on="${k}" ${on ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"><span class="text-xs font-bold ${on ? 'text-blue-700' : 'text-slate-500'}">감면 신청</span></label>
+    <div class="flex flex-col gap-2 shrink-0">
+      <label class="flex items-center gap-2 cursor-pointer select-none"><input type="checkbox" data-sme-on="${k}" ${on ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"><span class="text-xs font-bold ${on ? 'text-blue-700' : 'text-slate-500'}">감면 신청</span></label>
+      <label class="flex items-center gap-2 cursor-pointer select-none"><input type="checkbox" data-sme-closed="${k}" ${closed ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300 text-rose-600 cursor-pointer"><span class="text-xs font-bold ${closed ? 'text-rose-600' : 'text-slate-500'}">감면 종료</span></label>
+    </div>
     <div class="min-w-0 flex-1">
       <p><span class="font-extrabold text-sm text-slate-900">${esc(r.name)}</span><span class="text-xs text-slate-500 ml-1.5">${esc(r.corp)} · ${esc(r.dept)} · 사번 ${esc(r.empNo)}</span></p>
       <p class="text-xs text-slate-600 mt-1">주민등록번호 ${rrn}</p>
@@ -2604,9 +2608,9 @@ function smeRowHtml(x){
         <label class="inline-flex items-center gap-2 cursor-pointer select-none"><input type="checkbox" data-sme-mil="${k}" ${i.milOn ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"><span class="font-bold ${i.milOn ? 'text-blue-700' : 'text-slate-500'}">군 복무 (병역 이행)</span></label>
         ${i.milOn ? `<span>복무기간</span><input type="date" data-sme-milfrom="${k}" value="${esc(r.mil.from || '')}" max="2099-12-31" class="text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"><span>~</span><input type="date" data-sme-milto="${k}" value="${esc(r.mil.to || '')}" max="2099-12-31" class="text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">${i.milDays ? `<span class="text-slate-500">${i.milTxt}${i.milDays >= SME_MIL_MAX ? ' (6년 한도)' : ''}</span>` : ''}` : ''}
       </div>` : ''}
-      <div class="mt-2">${grp}${st ? chip(esc(SME_STATE[st]), st === 'ended' || st === 'check' ? 'miss' : '') : ''}${exp && st !== 'ended' ? chip(`감면 기간 지남 (~${esc(smeYmd((a && a.end) || i.potEnd).slice(0, 7))})`, 'corp') : ''}${a && a.auto && (a.on || st) ? chip('전년도 신청 자동', 'corp') : ''}${flag === 'ended' ? chip('문답표: 종료인데 새로 신청', 'miss') : flag === 'new' ? chip('문답표: 새로 신청 「예」', 'miss') : ''}${!on && st === 'ended' ? `<span class="text-[11px] text-slate-500">${esc(SME_KIND[a.kind] ? SME_KIND[a.kind].short + ' · ' : '')}${esc(smeYmd(a.start))}~${esc(smeYmd(a.end))}</span>` : ''}</div>
+      <div class="mt-2">${grp}${st ? chip(esc(SME_STATE[st]), st === 'ended' || st === 'check' ? 'miss' : '') : ''}${exp && st !== 'ended' ? chip(`감면 기간 지남 (~${esc(smeYmd((a && a.end) || i.potEnd).slice(0, 7))})`, 'corp') : ''}${a && a.auto && (a.on || st) ? chip('전년도 신청 자동', 'corp') : ''}${flag === 'ended' ? chip('문답표: 종료인데 새로 신청', 'miss') : flag === 'new' ? chip('문답표: 새로 신청 「예」', 'miss') : ''}</div>
     </div>
-    ${on ? `<div class="flex flex-wrap items-center gap-2 shrink-0">
+    ${on || closed ? `<div class="flex flex-wrap items-center gap-2 shrink-0">
       ${lbl('감면 종류', `<select data-sme-kind="${k}" class="${IN}">${Object.entries(SME_KIND).filter(([id]) => id !== 't12' || a.kind === 't12').map(([id, o]) => `<option value="${id}" ${a.kind === id ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
       ${lbl('시작일', `<input type="date" data-sme-start="${k}" value="${esc(a.start || '')}" max="2099-12-31" class="${IN}">`)}
       ${lbl('종료일', `<input type="date" data-sme-end="${k}" value="${esc(a.end || '')}" max="2099-12-31" class="${IN}">`)}
@@ -2616,7 +2620,7 @@ function smeRowHtml(x){
 function renderSmeTab(ps){
   const all = smeRows(ps), base = all.filter(smeListed);
   const q = AD.sq.trim().replace(/-/g, '');
-  const grpOk = x => !AD.sgrp || (AD.sgrp === 'on' ? !!(x.a && x.a.on) : AD.sgrp === 'off' ? !(x.a && x.a.on) : AD.sgrp === 'flag' ? !!x.flag : x.i.grp === AD.sgrp);
+  const grpOk = x => !AD.sgrp || (AD.sgrp === 'on' ? !!(x.a && x.a.on) : AD.sgrp === 'ended' ? x.st === 'ended' : AD.sgrp === 'off' ? !(x.a && x.a.on) && x.st !== 'ended' : AD.sgrp === 'flag' ? !!x.flag : x.i.grp === AD.sgrp);
   const list = base.filter(x => (!AD.scorp || x.r.corp === AD.scorp) && grpOk(x) && (!q || (x.r.name + x.r.birth + '|' + x.r.empNo + '|' + x.r.dept + '|' + (x.i.rrn || '')).includes(q)));
   const cnt = f => base.filter(f).length, onN = cnt(x => x.a && x.a.on), old = AD.roster.filter(a => a.sme).length;
   const hr = AD.hr, noJoin = cnt(x => !x.i.base), oldN = all.filter(x => x.exp && smeAgeOk(x) && !(x.a && x.a.on) && !x.flag && !AD.sadd.has(x.r.key)).length, rest = all.filter(x => !smeListed(x));
@@ -2624,7 +2628,7 @@ function renderSmeTab(ps){
   setHtmlKeep($('#tab'), `<section class="space-y-5">
     <div class="${box}">
       <h3 class="text-base font-extrabold text-slate-900">중소기업 취업자 소득세 감면 대상자</h3>
-      <p class="text-xs text-slate-500 mt-1"><strong>지금 법인 입사일</strong> 때 만 나이가 <strong>청년(15~34세)</strong>이거나 <strong>60세 이상</strong>인 근로자 명단이에요. <strong>올해(${Y}년) 감면분이 있는 사람만</strong> 보여요: 입사일부터 청년 5년·60세 이상 3년이 되는 달 말일이 ${Y}.01.01 전이면 지금 신청해도 올해 감면이 없어서 숨겨요. 전 법인에서 신청해서 이어지는 감면이면 시작일(감면을 신청한 법인의 입사일)·종료일을 직접 고쳐 주세요. 감면신청서를 낸 사람은 <strong>「감면 신청」</strong>에 체크하고 감면 종류·시작일·종료일을 적어 주세요. 고치면 바로 저장돼요.</p>
+      <p class="text-xs text-slate-500 mt-1"><strong>지금 법인 입사일</strong> 때 만 나이가 <strong>청년(15~34세)</strong>이거나 <strong>60세 이상</strong>인 근로자 명단이에요. <strong>올해(${Y}년) 감면분이 있는 사람만</strong> 보여요: 입사일부터 청년 5년·60세 이상 3년이 되는 달 말일이 ${Y}.01.01 전이면 지금 신청해도 올해 감면이 없어서 숨겨요. 전 법인에서 신청해서 이어지는 감면이면 시작일(감면을 신청한 법인의 입사일)·종료일을 직접 고쳐 주세요. 감면신청서를 낸 사람은 <strong>「감면 신청」</strong>에 체크하고 감면 종류·시작일·종료일을 적어 주세요. 감면이 이미 끝난 사람은 <strong>「감면 종료」</strong>에 체크해 두면 다시 신청해도 바로 알 수 있어요. 고치면 바로 저장돼요.</p>
       <p class="text-xs text-slate-500 mt-1 mb-3">주민등록번호·입사일은 <strong>업무자동변환</strong> 근로자명부에서 가져와요 (PC 프로그램이라 아래 버튼으로 폴더를 한 번 골라야 해요. 그다음부터는 탭을 열면 알아서 불러와요). 전년도에 신청했고 종료일이 ${Y}.01.01 이후인 사람은 불러올 때 자동으로 체크돼요. <strong>주민등록번호는 이 PC 화면에만 보이고 서버에 저장하지 않아요</strong> (새로고침하면 다시 불러와야 해요).</p>
       <div class="flex flex-wrap items-center gap-2">
         <button type="button" id="hr-load" class="bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition shrink-0">${hr ? '업무자동변환 자료 다시 불러오기' : '업무자동변환 자료 불러오기'}</button>
@@ -2644,7 +2648,7 @@ function renderSmeTab(ps){
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <input id="sq" type="text" placeholder="이름·사번·소속·주민등록번호 검색" value="${esc(AD.sq)}" class="${INPUT_SM}">
         ${corpSelect('scorp', AD.scorp, AD.roster)}
-        <select id="sgrp" class="${INPUT_SM}">${[['', '전체 구분'], ['youth', '청년'], ['senior', '60세 이상'], ['on', '감면 신청 체크'], ['off', '체크 안 함'], ['flag', '문답표 확인 필요']].map(([v, t]) => `<option value="${v}" ${AD.sgrp === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <select id="sgrp" class="${INPUT_SM}">${[['', '전체 구분'], ['youth', '청년'], ['senior', '60세 이상'], ['on', '감면 신청 체크'], ['ended', '감면 종료'], ['off', '체크 안 함'], ['flag', '문답표 확인 필요']].map(([v, t]) => `<option value="${v}" ${AD.sgrp === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
       </div>
       <div class="flex flex-wrap items-center gap-3">
         <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer"><input type="checkbox" id="smil" ${AD.smil ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300">만 35~40세도 보기 (군 복무를 했으면 「군 복무」에 체크하고 복무기간을 넣어 주세요. 그 기간만큼, 최대 6년까지 나이에서 빼요)</label>
@@ -2688,13 +2692,20 @@ function renderSmeTab(ps){
   };
   $('#tab').querySelectorAll('[data-sme-on]').forEach(c => c.onchange = () => {
     const x = rowOf(c.dataset.smeOn), a = x.a || {};
-    if (!c.checked) return save(x.r.key, {on: false, manual: true, kind: a.kind || '', start: a.start || '', end: a.end || ''}, true);
+    if (!c.checked) return save(x.r.key, {on: false, manual: true, closed: !!a.closed, kind: a.kind || '', start: a.start || '', end: a.end || ''}, true);
     const kind = a.kind || (x.i.grp === 'senior' ? 'senior' : 'youth'), start = a.start || x.i.join || x.i.first || '';
     save(x.r.key, {on: true, kind, start, end: a.end || smeEndOf(start, kind)}, true);
   });
+  // 감면 종료 체크: 켜면 감면 신청은 풀고 종료로 표시(종류·시작일·종료일을 적을 수 있음). 끄면 종료 표시를 풀고, 지난 종료일은 지움
+  $('#tab').querySelectorAll('[data-sme-closed]').forEach(c => c.onchange = () => {
+    const x = rowOf(c.dataset.smeClosed), a = x.a || {}, Y0 = `${Y}-01-01`;
+    const kind = a.kind || (x.i.grp === 'senior' ? 'senior' : 'youth'), start = a.start || x.i.join || x.i.first || '';
+    if (c.checked) return save(x.r.key, {on: false, manual: true, closed: true, kind, start, end: a.end || (x.i.expired ? x.i.potEnd : '')}, true);
+    save(x.r.key, {on: false, manual: true, closed: false, kind: a.kind || '', start: a.start || '', end: a.end && a.end < Y0 ? '' : (a.end || '')}, true);
+  });
   $('#tab').querySelectorAll('[data-sme-kind]').forEach(s => s.onchange = () => {
     const x = rowOf(s.dataset.smeKind), a = x.a, kind = s.value;
-    save(x.r.key, {on: true, kind, start: a.start || '', end: !a.end || a.end === smeEndOf(a.start, a.kind) ? smeEndOf(a.start, kind) : a.end}, true);
+    save(x.r.key, {on: !!a.on, closed: !!a.closed, manual: !a.on, kind, start: a.start || '', end: !a.end || a.end === smeEndOf(a.start, a.kind) ? smeEndOf(a.start, kind) : a.end}, true);
   });
   // 병역 이행 체크·복무기간: 계정 문서 mil 에 저장. 날짜 두 칸을 다 벗어나면 그때 명단을 다시 그림(입력 중 포커스 유지)
   const milSave = async (k, v) => { const x = rowOf(k); if (!x) return; try { await api.patchAccounts([[k, {mil: v}]]); x.r.mil = v; } catch (e) { console.error(e); toast('저장 실패: ' + (e.code || e.message)); } };
@@ -2721,22 +2732,22 @@ function renderSmeTab(ps){
     const x = rowOf(el.dataset.smeStart), a = x.a, start = el.value; if (!dateOk(start)) return;
     const end = !a.end || a.end === smeEndOf(a.start, a.kind) ? smeEndOf(start, a.kind) : a.end;
     const eEl = $('#tab').querySelector(`[data-sme-end="${CSS.escape(x.r.key)}"]`); if (eEl && eEl.value !== end) eEl.value = end;
-    save(x.r.key, {on: true, kind: a.kind, start, end}, false);
+    save(x.r.key, {on: !!a.on, closed: !!a.closed, manual: !a.on, kind: a.kind, start, end}, false);
   });
   $('#tab').querySelectorAll('[data-sme-end]').forEach(el => el.onchange = () => {
     const x = rowOf(el.dataset.smeEnd), a = x.a, end = el.value; if (!dateOk(end)) return;
     if (end && a.start && end < a.start) return toast('종료일이 시작일보다 빨라요. 날짜를 확인해 주세요');
-    save(x.r.key, {on: true, kind: a.kind, start: a.start || '', end}, false);
+    save(x.r.key, {on: !!a.on, closed: !!a.closed, manual: !a.on, kind: a.kind, start: a.start || '', end}, false);
   });
 }
 function exportSmeList(rows){
   const hasRrn = rows.some(x => x.i.rrn);
-  const head = ['법인','소속','사번','이름', ...(hasRrn ? ['주민등록번호'] : []), '생년월일','입사일','입사 때 만 나이','병역 이행','복무기간','병역 빼고 만 나이','구분','감면 신청','감면 종류','감면 시작일','감면 종료일',`${Y}년 상태`,'입력','문답표 10-1) 새로 신청','입사일 기준 감면 끝나는 날'];
+  const head = ['법인','소속','사번','이름', ...(hasRrn ? ['주민등록번호'] : []), '생년월일','입사일','입사 때 만 나이','병역 이행','복무기간','병역 빼고 만 나이','구분','감면 신청','감면 종료','감면 종류','감면 시작일','감면 종료일',`${Y}년 상태`,'입력','문답표 10-1) 새로 신청','입사일 기준 감면 끝나는 날'];
   const G = {youth:'청년', senior:'60세 이상', mil:'35~40세 (군 복무 확인)'};
   const out = rows.map(({r, a, i, st, flag}) => { const on = !!(a && a.on), show = on || st === 'ended'; return [r.corp, r.dept, r.empNo, r.name, ...(hasRrn ? [smeRrnFmt(i.rrn, AD.smask)] : []), r.birth, smeYmd(i.join),
-    i.base ? i.ageJ : '', i.milOn ? '○' : '', i.milOn && r.mil.from ? `${smeYmd(r.mil.from)}~${smeYmd(r.mil.to)}` : '', i.ageAdj != null ? i.ageAdj : '', G[i.grp] || '나이 구간 밖', on ? '○' : '', show && SME_KIND[a.kind] ? SME_KIND[a.kind].label : '', show ? smeYmd(a.start) : '', show ? smeYmd(a.end) : '',
+    i.base ? i.ageJ : '', i.milOn ? '○' : '', i.milOn && r.mil.from ? `${smeYmd(r.mil.from)}~${smeYmd(r.mil.to)}` : '', i.ageAdj != null ? i.ageAdj : '', G[i.grp] || '나이 구간 밖', on ? '○' : '', st === 'ended' ? '○' : '', show && SME_KIND[a.kind] ? SME_KIND[a.kind].label : '', show ? smeYmd(a.start) : '', show ? smeYmd(a.end) : '',
     st ? SME_STATE[st] : '', a && (on || st) ? (a.auto ? '전년도 신청 자동' : '직접 입력') : '', flag === 'ended' ? '예 (감면 종료인데 신청)' : flag === 'new' ? '예 (체크 전)' : '', smeYmd(i.potEnd)]; });
-  saveXlsx([head, ...out], '중기감면', `연말정산_${Y}_중소기업취업자감면_대상자.xlsx`, [12,14,8,10, ...(hasRrn ? [16] : []), 9,12,10,9,22,12,16,9,24,12,12,14,14,20,14]);
+  saveXlsx([head, ...out], '중기감면', `연말정산_${Y}_중소기업취업자감면_대상자.xlsx`, [12,14,8,10, ...(hasRrn ? [16] : []), 9,12,10,9,22,12,16,9,9,24,12,12,14,14,20,14]);
 }
 
 async function readExcel(file){
