@@ -157,6 +157,19 @@
     </div>
   </div>
 
+  <!-- MODAL 4: 자동 로그아웃 안내 [26_12_22_05] -->
+  <div id="idle-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" role="alertdialog" aria-labelledby="idle-title">
+    <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-[2px]"></div>
+    <div class="relative w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl">
+      <h3 id="idle-title" class="text-lg font-extrabold text-slate-900">곧 자동으로 로그아웃돼요</h3>
+      <p id="idle-desc" class="text-xs text-slate-500 mt-1"></p>
+      <p class="mt-4 bg-rose-50 border border-rose-200 rounded-2xl p-3.5 text-sm font-bold text-rose-600 text-center"><span id="idle-count">60</span>초 뒤 로그아웃</p>
+      <button type="button" id="idle-stay" class="mt-4 w-full bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-bold text-sm py-3 rounded-xl transition">계속 사용</button>
+      <button type="button" id="idle-out" class="mt-2 w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm py-3 rounded-xl transition">지금 로그아웃</button>
+      <p class="text-[11px] text-slate-400 text-center mt-3">올린 서류와 문답표는 그대로 남아 있어요.</p>
+    </div>
+  </div>
+
   <!-- MODAL 3: 파일 미리보기 모달 -->
   <div id="preview-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
     <div class="modal-backdrop absolute inset-0 bg-slate-950/80 backdrop-blur-sm"></div>
@@ -183,7 +196,7 @@
   </div>
 
 <script type="module">
-const APP_BUILD = '26_12_22_04';
+const APP_BUILD = '26_12_22_05';
 
 /* =====================================================================
    설정 — 여기만 고치면 됩니다
@@ -212,6 +225,10 @@ const CONFIG = {
   ],
   openAt: '2027-01-15', deadlineAt: '2027-01-29', lateAt: '2027-02-05',
   maxFileMB: 20,                    // 파일 1개 최대 용량
+  // [26_12_22_05] 직원 자동 로그아웃 (관리자 화면은 해당 없음). 0 으로 두면 그 기능은 꺼짐
+  idleLogoutMin: 30,                // 이 시간(분) 동안 아무 조작이 없으면 자동 로그아웃
+  idleWarnSec: 60,                  // 자동 로그아웃 몇 초 전에 안내창을 띄울지
+  sessionMaxHours: 12,              // 로그인한 지 이 시간이 지나면 다음에 열 때 다시 로그인
   retention: '법정신고기한이 지난 날부터 5년',
   taxFirm: '[세무사 사무실명]',       // 개인정보 동의 '위탁' 항목에 표시할 세무사 사무실 이름
   // Firebase 프로젝트 cna-work. null 로 바꾸면 데모 모드(저장 안 됨)
@@ -1312,6 +1329,7 @@ function renderLogin(){
       <div class="bg-white rounded-3xl p-6 shadow-sm border border-slate-200/80">
         <h2 class="text-xl font-extrabold text-slate-900">본인확인 로그인</h2>
         <p class="text-xs sm:text-sm text-slate-500 mt-1">아이디는 <strong class="text-slate-800">이카운트 사번</strong>이에요. 처음엔 담당자에게 받은 임시 비밀번호로 들어오면 돼요.</p>
+        ${autoOutNote()}
         ${blocked ? `<div class="mt-4 bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-xs font-bold text-amber-900">관리자 미리보기 중에는 직원 로그인을 할 수 없어요. (로그인하면 관리자 로그인이 풀려요) 화면만 확인해 주세요.</div>` : ''}
         ${api.mode === 'demo' ? `<div class="mt-4 bg-orange-50/90 border border-orange-200/80 rounded-2xl p-3.5">
           <p class="text-xs font-bold text-orange-900 mb-2">데모 계정 원클릭 체험 (임시 비밀번호: 0000)</p>
@@ -1386,6 +1404,7 @@ function renderLogin(){
       const acct = validEmpNo(empNo) ? await api.employeeLogin(id, await pwHash(id, pw)) : null;
       if (!acct) { err('사번 또는 비밀번호가 맞지 않아요.'); btn.disabled = false; btn.textContent = '로그인'; $('#pw').select(); return; }
       ls.set('ye_last_' + CONFIG.year, {corp, empNo, agreed: true});
+      actStart(acct.id);
       await enterAs(acct);
       toast(`${acct.name}님, 환영합니다!`);
     } catch (e) {
@@ -1425,11 +1444,87 @@ async function enterAs(acct){
   E.local = {};
   if (location.hash === '#submit') renderSubmit(); else location.hash = '#submit';
 }
+function clearEmployee(){
+  Object.assign(E, {profile: null, acct: null, uploads: [], pending: {}, survey: {}, memo: '', sensitive: false, local: {}, done: false, svSub: 0, svSaved: null, svEdit: false, subErr: false});
+}
 async function logoutEmployee(){
   try { await api.employeeLogout(); } catch (e) { console.error(e); }
-  Object.assign(E, {profile: null, acct: null, uploads: [], pending: {}, survey: {}, memo: '', sensitive: false, local: {}, done: false, svSub: 0, svSaved: null, svEdit: false, subErr: false});
+  clearEmployee(); actClear();
   toast('로그아웃되었어요.', '👋'); go('');
 }
+
+/* =====================================================================
+   [26_12_22_05] 직원 자동 로그아웃
+   - 미사용: CONFIG.idleLogoutMin 분 동안 조작이 없으면 로그아웃 (idleWarnSec 초 전에 안내창)
+   - 로그인 후 경과: CONFIG.sessionMaxHours 시간이 지나면 다음에 열 때(새로 열기·다른 창에서 돌아오기) 다시 로그인
+   - 기록은 이 브라우저 localStorage `ye_act_{연도}` = {id, login, last} (같은 브라우저의 여러 탭이 함께 씀)
+   - 파일을 올리는 중에는 끊지 않음. 관리자 화면(#admin)은 해당 없음
+   ===================================================================== */
+const ACT = { id: '', login: 0, last: 0, saved: 0, warn: false, busy: false };
+const actKey = () => 'ye_act_' + CONFIG.year;
+const actOn = () => !!(E.profile || E.acct) && location.hash !== '#admin';
+function actStart(id){ const n = Date.now(); Object.assign(ACT, {id, login: n, last: n, saved: n, warn: false}); ls.set(actKey(), {id, login: n, last: n}); }
+function actClear(){ Object.assign(ACT, {id: '', login: 0, last: 0, saved: 0, warn: false}); try { localStorage.removeItem(actKey()); } catch {} $('#idle-modal').classList.add('hidden'); }
+// 다른 탭에서 쓴 기록과 맞춤 (같은 계정일 때만). 기록이 없으면 지금부터 셈
+function actSync(){
+  const id = (E.profile || E.acct || {}).id || '', r = ls.get(actKey());
+  if (ACT.id !== id) Object.assign(ACT, {id, login: 0, last: 0, saved: 0});
+  if (r && r.id === id) { ACT.login = ACT.login ? Math.min(ACT.login, r.login || ACT.login) : (r.login || 0); ACT.last = Math.max(ACT.last, r.last || 0); }
+  if (!ACT.login || !ACT.last) { const n = Date.now(); ACT.login = ACT.login || n; ACT.last = ACT.last || n; ACT.saved = n; ls.set(actKey(), {id, login: ACT.login, last: ACT.last}); }
+}
+function actTouch(e){
+  if (!actOn() || ACT.busy) return;
+  // 안내창 안을 누르는 동안에는 창을 닫지 않음 (버튼이 눌리기 전에 창이 사라지지 않게). 버튼이 직접 처리
+  if (ACT.warn && e && e.target && e.target.closest && e.target.closest('#idle-modal')) return;
+  const n = Date.now(); ACT.last = n;
+  if (ACT.warn) { ACT.warn = false; $('#idle-modal').classList.add('hidden'); }
+  if (n - ACT.saved > 10000) { ACT.saved = n; ls.set(actKey(), {id: ACT.id, login: ACT.login, last: n}); }
+}
+const actIdleMs = () => (CONFIG.idleLogoutMin || 0) * 60000;
+const actMaxMs = () => (CONFIG.sessionMaxHours || 0) * 3600000;
+// 지금 로그아웃해야 하면 이유('idle' | 'max'), 아니면 ''. reopen = 새로 열었거나 다른 창에서 돌아온 때
+function actExpired(reopen){
+  const n = Date.now();
+  if (actIdleMs() && n - ACT.last >= actIdleMs()) return 'idle';
+  if (reopen && actMaxMs() && n - ACT.login >= actMaxMs()) return 'max';
+  return '';
+}
+async function autoLogout(why){
+  if (ACT.busy) return; ACT.busy = true;
+  try {
+    ['idle-modal','pw-modal','sontax-modal','preview-modal'].forEach(id => $('#' + id).classList.add('hidden'));
+    try { await api.employeeLogout(); } catch (e) { console.error(e); }
+    clearEmployee(); actClear();
+    UI.autoOut = why;
+  } finally { ACT.busy = false; }
+  go('#login');
+}
+function autoOutNote(){
+  const why = UI.autoOut; if (!why) return '';
+  UI.autoOut = '';
+  const msg = why === 'max' ? `로그인한 지 ${CONFIG.sessionMaxHours}시간이 지나서 자동으로 로그아웃되었어요.` : `${CONFIG.idleLogoutMin}분 동안 사용하지 않아서 자동으로 로그아웃되었어요.`;
+  return `<div id="auto-out-note" class="mt-4 bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-xs font-bold text-amber-900">${msg} 다시 로그인해 주세요. 올린 서류와 문답표는 그대로 남아 있어요.</div>`;
+}
+function actTick(reopen){
+  if (!actOn() || ACT.busy) return;
+  actSync();
+  if (Object.values(E.pending || {}).some(p => !p.err)) ACT.last = Date.now();   // 파일 올리는 중에는 끊지 않음
+  const why = actExpired(reopen);
+  if (why) return autoLogout(why);
+  if (!actIdleMs()) return;
+  const left = Math.ceil((actIdleMs() - (Date.now() - ACT.last)) / 1000);
+  if (left <= (CONFIG.idleWarnSec || 0)) {
+    if (!ACT.warn) { ACT.warn = true; $('#idle-desc').textContent = `${CONFIG.idleLogoutMin}분 가까이 사용하지 않았어요. 계속 쓰려면 [계속 사용]을 눌러 주세요.`; $('#idle-modal').classList.remove('hidden'); }
+    $('#idle-count').textContent = Math.max(left, 0);
+  } else if (ACT.warn) { ACT.warn = false; $('#idle-modal').classList.add('hidden'); }   // 다른 탭에서 계속 쓰는 중
+}
+['click','keydown','input','touchstart','pointerdown','wheel'].forEach(ev => document.addEventListener(ev, actTouch, {capture: true, passive: true}));
+window.addEventListener('scroll', actTouch, {capture: true, passive: true});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) actTick(true); });
+window.addEventListener('pageshow', e => { if (e.persisted) actTick(true); });
+setInterval(() => actTick(false), 1000);
+$('#idle-stay').onclick = () => actTouch();
+$('#idle-out').onclick = e => { e.stopPropagation(); autoLogout('').then(() => toast('로그아웃되었어요.', '👋')); };
 
 /* 비밀번호 변경 (선택) — 모달 */
 function openPwModal(){
@@ -3639,6 +3734,8 @@ async function route(){
   try { api = (CONFIG.firebase && !demo) ? await makeFirebase(CONFIG.firebase) : await makeDemo(); }
   catch (e) { console.error(e); app.innerHTML = `<div class="max-w-md mx-auto px-4 pt-10"><div class="bg-white rounded-3xl p-6 border border-slate-200 text-sm">서버 연결에 실패했어요. 잠시 후 다시 시도해 주세요.<br><span class="text-slate-400">${esc(e.message)}</span></div></div>`; return; }
   try { if (location.hash !== '#admin') E.acct = await api.restoreSession(); } catch (e) { console.error(e); }
+  // [26_12_22_05] 오래 안 썼거나 로그인한 지 오래된 브라우저는 다시 로그인하게 함
+  if (E.acct) { actSync(); const why = actExpired(true); if (why) { try { await api.employeeLogout(); } catch (e) { console.error(e); } clearEmployee(); actClear(); UI.autoOut = why; if (location.hash === '#submit' || location.hash === '#done') history.replaceState(null, '', location.pathname + location.search + '#login'); } }
   window.addEventListener('hashchange', route);
   route();
 })();
