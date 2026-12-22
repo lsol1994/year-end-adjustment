@@ -183,7 +183,7 @@
   </div>
 
 <script type="module">
-const APP_BUILD = '26_12_22_01';
+const APP_BUILD = '26_12_22_02';
 
 /* =====================================================================
    설정 — 여기만 고치면 됩니다
@@ -1558,6 +1558,7 @@ function renderSubmit(){
               <div class="flex items-center gap-2 min-w-0"><span class="text-slate-400 w-14 shrink-0 whitespace-nowrap">소속</span><strong class="text-slate-800 truncate">${esc(E.profile.dept)}</strong></div>
               <div class="flex items-center gap-2 min-w-0"><span class="text-slate-400 w-14 shrink-0 whitespace-nowrap">생년월일</span><strong class="text-slate-800 truncate">${esc(fmtBirth(E.profile.birth))}</strong></div>
             </div>
+            ${smeEmpCard()}
             <div class="mt-3.5"><div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden"><div id="bar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width:0%"></div></div></div>
             <p id="sum" class="text-xs text-slate-500 mt-2"></p>
             <p class="text-[11px] text-slate-400 mt-1">정보가 다르면 담당자에게 알려주세요.</p>
@@ -1639,6 +1640,28 @@ function surveyFolded(box){
     ${E.acct && smeFlag(E.acct.smeApp, sv) === 'ended' ? `<div class="mt-2 text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200/70 rounded-xl px-3 py-2">중소기업 감면: 회사 기록상 감면 기간이 끝났어요 (담당자가 확인 후 연락드려요)</div>` : ''}
     <button type="button" id="sv-edit" class="mt-3 w-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold text-sm py-3 rounded-2xl transition flex items-center justify-center gap-2"><i data-lucide="pencil" class="w-4 h-4 text-slate-500"></i><span>문답표 보기·수정</span></button>`;
   $('#sv-edit').onclick = () => { E.svEdit = true; renderSurvey(); icons(); $('#survey').scrollIntoView({behavior:'smooth', block:'start'}); };
+}
+// [26_12_22_02] 내 정보 카드: 회사 기록상 중소기업 취업자 소득세 감면 적용 여부 (근로자가 직접 확인). 기록이 없는 사람도 「적용 안 됨」으로 보임
+function smeEmpCard(){
+  const a = E.acct && E.acct.smeApp, st = smeState(a), k = a && SME_KIND[a.kind];
+  const end = a && a.end ? `<b>${esc(smeYmd(a.end))}</b>` : '';
+  const M = {
+    active: ['적용 중', 'bg-emerald-50 text-emerald-700', `${Y}년 귀속 연말정산에 감면이 적용돼요.`],
+    part:   ['올해 중 종료', 'bg-amber-50 text-amber-800', `감면 기간이 ${end}에 끝나요. 올해는 그때까지만 적용돼요.`],
+    check:  ['기간 확인 중', 'bg-blue-50 text-blue-700', '감면 신청은 등록되어 있고, 담당자가 감면 기간을 확인하고 있어요.'],
+    ended:  ['감면 종료', 'bg-slate-100 text-slate-600', `감면 기간이 ${end ? end + '에 ' : ''}끝나서 올해는 적용되지 않아요. 감면 기간은 회사를 옮겨도 처음 감면을 시작한 날부터 계산해요.`],
+    '':     ['적용 안 됨', 'bg-slate-100 text-slate-600', '회사 기록에 감면 신청이 없어요. 대상(15~34세 청년 · 60세 이상 · 장애인 · 경력단절 근로자)인데 빠져 있다면 문답표 「10. 기타」 1) 질문에 「예」로 답하거나 담당자에게 알려 주세요.'],
+  }[st];
+  const row = (l, v) => `<div class="flex items-center gap-2 min-w-0"><span class="text-slate-400 w-14 shrink-0 whitespace-nowrap">${l}</span><strong class="text-slate-800">${v}</strong></div>`;
+  return `<div id="sme-card" data-sme-st="${st || 'none'}" class="mt-3 bg-slate-50 rounded-2xl p-4 border border-slate-100 text-xs sm:text-sm">
+    <div class="flex items-center justify-between gap-2">
+      <strong class="text-slate-900">중소기업 취업자 소득세 감면</strong>
+      <span class="text-xs font-bold px-2.5 py-0.5 rounded-full shrink-0 ${M[1]}">${M[0]}</span>
+    </div>
+    ${st && (k || a.start || a.end) ? `<div class="mt-2 space-y-1">${k ? row('종류', esc(k.label)) : ''}${a.start || a.end ? row('기간', `${esc(smeYmd(a.start))} ~ ${esc(smeYmd(a.end))}`) : ''}</div>` : ''}
+    <p class="mt-2 text-slate-600 leading-relaxed">${M[2]}</p>
+    <p class="text-[11px] text-slate-400 mt-1">회사(담당자) 기록 기준이에요. 내용이 다르면 담당자에게 알려 주세요.</p>
+  </div>`;
 }
 // [26_12_21_01] 문답표 10-1) 아래: 담당자가 등록한 중소기업 감면 신청 기록(종류·기간) 안내
 function smeEmpNote(v){
