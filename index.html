@@ -183,7 +183,7 @@
   </div>
 
 <script type="module">
-const APP_BUILD = '26_12_21_07';
+const APP_BUILD = '26_12_22_01';
 
 /* =====================================================================
    설정 — 여기만 고치면 됩니다
@@ -1961,7 +1961,7 @@ function renderDone(){
 /* =====================================================================
    관리자 화면  (주소 끝에 #admin)
    ===================================================================== */
-const AD = { uploads: [], subs: [], roster: [], admins: [], settings: {}, me: '', tab: 'status', q: '', corp: '', dept: '', st: '', open: new Set(), sel: new Set(), rq: '', rcorp: '', rdept: '', preview: null, sme: null, hr: null, hrTried: false, sold: false, sq: '', scorp: '', sgrp: '', smil: false, smask: false, sadd: new Set() };
+const AD = { uploads: [], subs: [], roster: [], admins: [], settings: {}, me: '', tab: 'status', q: '', corp: '', dept: '', st: '', open: new Set(), sel: new Set(), rq: '', rcorp: '', rdept: '', preview: null, sme: null, hr: null, hrTried: false, sold: false, sq: '', scorp: '', sgrp: '', sdept: '', sall: false, smil: false, smask: false, sadd: new Set() };
 
 function renderAdminLogin(msg){
   app.innerHTML = `<div class="min-h-screen flex flex-col pb-12">
@@ -2588,7 +2588,9 @@ function smeRows(ps){
 }
 const smeAgeOk = x => x.i.grp === 'youth' || x.i.grp === 'senior' || (AD.smil && x.i.grp === 'mil') || x.i.milOn || !!x.st;
 // 감면 신청 체크·문답표 「예」·직접 추가한 사람은 늘 보임. 나머지는 나이 구간에 들고, 올해 감면분이 있을 때만(기간 지난 사람은 따로 켜야 보임)
-const smeListed = x => !!(x.a && (x.a.on || x.a.closed)) || !!x.flag || AD.sadd.has(x.r.key) || (smeAgeOk(x) && (!x.exp || AD.sold));
+// 「나이 구간 밖 근로자도 보기」를 켜면 나이 구간 밖 사람도 모두 보임(장애인·경력단절 확인용)
+const smePinned = x => !!(x.a && (x.a.on || x.a.closed)) || !!x.flag || AD.sadd.has(x.r.key);
+const smeListed = x => smePinned(x) || (smeAgeOk(x) ? (!x.exp || AD.sold) : AD.sall);
 function smeRowHtml(x){
   const {r, a, i, st, flag, exp} = x, on = !!(a && a.on), closed = st === 'ended', k = esc(r.key);
   const grp = i.milOk ? chip(`청년 · 병역 ${i.milTxt} 빼면 만 ${i.ageAdj}세`) : i.grp === 'mil' && i.milOn ? chip(i.milDays ? `병역 ${i.milTxt} 빼도 만 ${i.ageAdj}세` : '병역기간을 넣어 주세요', 'miss') : i.grp === 'youth' ? chip('청년') : i.grp === 'senior' ? chip('60세 이상', 'ok') : i.grp === 'mil' ? chip('35~40세 · 군 복무 확인', 'miss') : chip('나이 구간 밖', 'corp');
@@ -2622,8 +2624,11 @@ function smeRowHtml(x){
 function renderSmeTab(ps){
   const all = smeRows(ps), base = all.filter(smeListed);
   const q = AD.sq.trim().replace(/-/g, '');
-  const grpOk = x => !AD.sgrp || (AD.sgrp === 'on' ? !!(x.a && x.a.on) : AD.sgrp === 'ended' ? x.st === 'ended' : AD.sgrp === 'off' ? !(x.a && x.a.on) && x.st !== 'ended' : AD.sgrp === 'flag' ? !!x.flag : x.i.grp === AD.sgrp);
-  const list = base.filter(x => (!AD.scorp || x.r.corp === AD.scorp) && grpOk(x) && (!q || (x.r.name + x.r.birth + '|' + x.r.empNo + '|' + x.r.dept + '|' + (x.i.rrn || '')).includes(q)));
+  const grpOk = x => !AD.sgrp || (AD.sgrp === 'on' ? !!(x.a && x.a.on) : AD.sgrp === 'ended' ? x.st === 'ended' : AD.sgrp === 'off' ? !(x.a && x.a.on) && x.st !== 'ended' : AD.sgrp === 'flag' ? !!x.flag : AD.sgrp === 'out' ? !['youth', 'senior', 'mil'].includes(x.i.grp) : x.i.grp === AD.sgrp);
+  const deptRows = base.filter(x => !AD.scorp || x.r.corp === AD.scorp).map(x => x.r);
+  if (AD.sdept && !deptRows.some(r => r.dept === AD.sdept)) AD.sdept = '';
+  const outN = all.filter(x => !smeAgeOk(x) && !smePinned(x)).length;
+  const list = base.filter(x => (!AD.scorp || x.r.corp === AD.scorp) && (!AD.sdept || x.r.dept === AD.sdept) && grpOk(x) && (!q || (x.r.name + x.r.birth + '|' + x.r.empNo + '|' + x.r.dept + '|' + (x.i.rrn || '')).includes(q)));
   const cnt = f => base.filter(f).length, onN = cnt(x => x.a && x.a.on), old = AD.roster.filter(a => a.sme).length;
   const hr = AD.hr, noJoin = cnt(x => !x.i.base), oldN = all.filter(x => x.exp && smeAgeOk(x) && !(x.a && x.a.on) && !x.flag && !AD.sadd.has(x.r.key)).length, rest = all.filter(x => !smeListed(x));
   const box = 'bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm';
@@ -2646,16 +2651,18 @@ function renderSmeTab(ps){
     </div>
     <div class="${box} space-y-4">
       <div><h3 class="text-base font-extrabold text-slate-900">대상자 명단 (${base.length}명)</h3>
-        <p class="text-xs text-slate-500 mt-1">청년 ${cnt(x => x.i.grp === 'youth')}명 · 60세 이상 ${cnt(x => x.i.grp === 'senior')}명 · 감면 신청 체크 <strong class="text-blue-700">${onN}명</strong>${cnt(x => x.a && x.a.on && x.a.auto) ? ` (전년도 신청 자동 ${cnt(x => x.a && x.a.on && x.a.auto)}명)` : ''}${cnt(x => x.flag) ? ` · <strong class="text-rose-600">문답표 확인 필요 ${cnt(x => x.flag)}명</strong>` : ''}</p></div>
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <p class="text-xs text-slate-500 mt-1">청년 ${cnt(x => x.i.grp === 'youth')}명 · 60세 이상 ${cnt(x => x.i.grp === 'senior')}명${AD.sall ? ` · 나이 구간 밖 ${cnt(x => !smeAgeOk(x))}명` : ''} · 감면 신청 체크 <strong class="text-blue-700">${onN}명</strong>${cnt(x => x.a && x.a.on && x.a.auto) ? ` (전년도 신청 자동 ${cnt(x => x.a && x.a.on && x.a.auto)}명)` : ''}${cnt(x => x.flag) ? ` · <strong class="text-rose-600">문답표 확인 필요 ${cnt(x => x.flag)}명</strong>` : ''}</p></div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         <input id="sq" type="text" placeholder="이름·사번·소속·주민등록번호 검색" value="${esc(AD.sq)}" class="${INPUT_SM}">
         ${corpSelect('scorp', AD.scorp, AD.roster)}
-        <select id="sgrp" class="${INPUT_SM}">${[['', '전체 구분'], ['youth', '청년'], ['senior', '60세 이상'], ['on', '감면 신청 체크'], ['ended', '감면 종료'], ['off', '체크 안 함'], ['flag', '문답표 확인 필요']].map(([v, t]) => `<option value="${v}" ${AD.sgrp === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        ${deptSelect('sdept', AD.sdept, deptRows)}
+        <select id="sgrp" class="${INPUT_SM}">${[['', '전체 구분'], ['youth', '청년'], ['senior', '60세 이상'], ['out', '나이 구간 밖'], ['on', '감면 신청 체크'], ['ended', '감면 종료'], ['off', '체크 안 함'], ['flag', '문답표 확인 필요']].map(([v, t]) => `<option value="${v}" ${AD.sgrp === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
       </div>
       <div class="flex flex-wrap items-center gap-3">
         <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer"><input type="checkbox" id="smil" ${AD.smil ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300">만 35~40세도 보기 (군 복무 기간만큼, 최대 6년까지 나이에서 빼서 34세 이하면 청년이에요)</label>
         <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer"><input type="checkbox" id="sold" ${AD.sold ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300">감면 기간이 지난 사람도 보기 (${oldN}명)</label>
-        <select id="sme-add" class=""text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" ${rest.length ? '' : 'disabled'}><option value="">+ 나이 구간 밖 근로자 추가 (장애인·경력단절 등)</option>${rest.map(x => `<option value="${esc(x.r.key)}">${esc(x.r.name)} · ${esc(x.r.corp)} ${esc(x.r.empNo)} · ${esc(x.r.dept)}</option>`).join('')}</select>
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer"><input type="checkbox" id="sall" ${AD.sall ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300">나이 구간 밖 근로자도 보기 (${outN}명 · 장애인·경력단절 등 확인용)</label>
+        <select id="sme-add" class="text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" ${rest.length ? '' : 'disabled'}><option value="">+ 나이 구간 밖 근로자 추가 (장애인·경력단절 등)</option>${rest.map(x => `<option value="${esc(x.r.key)}">${esc(x.r.name)} · ${esc(x.r.corp)} ${esc(x.r.empNo)} · ${esc(x.r.dept)}</option>`).join('')}</select>
       </div>
       <div class="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">${list.length ? list.map(smeRowHtml).join('') : `<div class="py-10 text-center text-sm text-slate-400">${AD.roster.length ? (base.length ? '조건에 맞는 근로자가 없어요' : '나이 구간에 드는 근로자가 없어요') : '등록된 근로자가 없어요. 근로자 명단부터 등록해 주세요.'}</div>`}</div>
     </div>
@@ -2679,7 +2686,9 @@ function renderSmeTab(ps){
     } catch (e) { console.error(e); toast('지우기 실패: ' + (e.code || e.message)); }
   };
   $('#sq').oninput = e => { AD.sq = e.target.value; renderSmeTab(ps); };
-  $('#scorp').onchange = e => { AD.scorp = e.target.value; renderSmeTab(ps); };
+  $('#scorp').onchange = e => { AD.scorp = e.target.value; AD.sdept = ''; renderSmeTab(ps); };
+  $('#sdept').onchange = e => { AD.sdept = e.target.value; renderSmeTab(ps); };
+  $('#sall').onchange = e => { AD.sall = e.target.checked; renderSmeTab(ps); };
   $('#sgrp').onchange = e => { AD.sgrp = e.target.value; renderSmeTab(ps); };
   $('#smil').onchange = e => { AD.smil = e.target.checked; renderSmeTab(ps); };
   $('#sold').onchange = e => { AD.sold = e.target.checked; renderSmeTab(ps); };
