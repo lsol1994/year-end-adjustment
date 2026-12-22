@@ -183,7 +183,7 @@
   </div>
 
 <script type="module">
-const APP_BUILD = '26_12_22_02';
+const APP_BUILD = '26_12_22_03';
 
 /* =====================================================================
    설정 — 여기만 고치면 됩니다
@@ -237,6 +237,9 @@ const L = {
   hometax:   {label:'홈택스', url:'https://www.hometax.go.kr'},
   bulk:      {label:'간소화 일괄제공 동의 바로가기', url:'https://hometax.go.kr/websquare/websquare.html?w2xPath=%2Fui%2Fpp%2Findex_pp.xml&tmIdx=45&tm2lIdx=4504070000&tm3lIdx=4504070100',
               path:'[장려금·연말정산·기부금] → [연말정산 간소화] → [연말정산 일괄제공] → [(근로자용) 일괄제공 동의/조회/취소]'},
+  // [26_12_22_03] 홈택스 (모의계산) 연말정산 자동계산 — 귀속연도 메뉴(2026년 = 4505101200). 로그인 없이 열리고 총급여·기납부세액·공제금액을 직접 넣어 계산
+  calc:      {label:'홈택스 예상세액 계산해 보기', url:'https://hometax.go.kr/websquare/websquare.html?w2xPath=%2Fui%2Fpp%2Findex_pp.xml&tmIdx=45&tm2lIdx=4505100000&tm3lIdx=4505101200',
+              path:'[장려금·연말정산·전자기부금] → [편리한 연말정산] → [(모의계산) 연말정산 자동계산] → [2026년]'},
   consent:   {label:'부양가족 자료제공 동의', url:'https://hometax.go.kr/websquare/websquare.html?w2xPath=%2Fui%2Fpp%2Findex_pp.xml&tmIdx=45&tm2lIdx=4504000000&tm3lIdx=4504020000'},
   efamily:   {label:'전자가족관계등록시스템', url:'https://efamily.scourt.go.kr'},
   gov24:     {label:'정부24', url:'https://www.gov.kr'},
@@ -1468,7 +1471,7 @@ function reqStatus(){
   const have = req.filter(c => E.uploads.some(u => u.category === c.id));
   return {req, have, missing: req.filter(c => !have.includes(c))};
 }
-const linkBtn = l => l === L.bulk
+const linkBtn = l => l.path
   ? `<button type="button" data-tax="${esc(l.url)}" data-tax-path="${esc(l.path)}" class="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-full transition"><span>${esc(l.label)}</span><i data-lucide="external-link" class="w-3.5 h-3.5"></i></button>`
   : l === L.hometax
   ? `<button type="button" data-tax="${esc(l.url)}" class="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-full transition"><span data-dev="open">홈택스 열기</span><i data-lucide="external-link" class="w-3.5 h-3.5"></i></button>`
@@ -1559,6 +1562,7 @@ function renderSubmit(){
               <div class="flex items-center gap-2 min-w-0"><span class="text-slate-400 w-14 shrink-0 whitespace-nowrap">생년월일</span><strong class="text-slate-800 truncate">${esc(fmtBirth(E.profile.birth))}</strong></div>
             </div>
             ${smeEmpCard()}
+            ${taxCalcCard()}
             <div class="mt-3.5"><div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden"><div id="bar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width:0%"></div></div></div>
             <p id="sum" class="text-xs text-slate-500 mt-2"></p>
             <p class="text-[11px] text-slate-400 mt-1">정보가 다르면 담당자에게 알려주세요.</p>
@@ -1640,6 +1644,16 @@ function surveyFolded(box){
     ${E.acct && smeFlag(E.acct.smeApp, sv) === 'ended' ? `<div class="mt-2 text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200/70 rounded-xl px-3 py-2">중소기업 감면: 회사 기록상 감면 기간이 끝났어요 (담당자가 확인 후 연락드려요)</div>` : ''}
     <button type="button" id="sv-edit" class="mt-3 w-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold text-sm py-3 rounded-2xl transition flex items-center justify-center gap-2"><i data-lucide="pencil" class="w-4 h-4 text-slate-500"></i><span>문답표 보기·수정</span></button>`;
   $('#sv-edit').onclick = () => { E.svEdit = true; renderSurvey(); icons(); $('#survey').scrollIntoView({behavior:'smooth', block:'start'}); };
+}
+// [26_12_22_03] 내 정보 카드: 예상 환급·납부세액은 사이트에서 계산하지 않고 홈택스 (모의계산) 연말정산 자동계산으로 안내
+function taxCalcCard(){
+  return `<div id="calc-card" class="mt-3 bg-slate-50 rounded-2xl p-4 border border-slate-100 text-xs sm:text-sm">
+    <strong class="text-slate-900">예상 환급·납부세액이 궁금하다면</strong>
+    <p class="mt-2 text-slate-600 leading-relaxed">홈택스 「연말정산 자동계산」에 금액을 직접 넣어 미리 계산해 볼 수 있어요. 총급여와 기납부세액(이미 낸 소득세)은 급여명세서를, 신용카드·의료비 같은 공제 금액은 간소화 자료를 보고 입력해 주세요.</p>
+    <div class="mt-2">${linkBtn(L.calc)}</div>
+    <p class="text-[11px] text-slate-400 mt-2">${esc(L.calc.path)}</p>
+    <p class="text-[11px] text-slate-400 mt-1">직접 넣은 금액으로 계산한 참고용이라 실제 연말정산 결과와 다를 수 있어요.</p>
+  </div>`;
 }
 // [26_12_22_02] 내 정보 카드: 회사 기록상 중소기업 취업자 소득세 감면 적용 여부 (근로자가 직접 확인). 기록이 없는 사람도 「적용 안 됨」으로 보임
 function smeEmpCard(){
